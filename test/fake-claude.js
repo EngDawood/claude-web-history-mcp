@@ -31,16 +31,24 @@ globalThis.fetch = async (url, init = {}) => {
     }
     const c = d.chats.find((x) => x.uuid === m[1]);
     if (!c) return json({}, 404);
-    const extra = c.uuid === "w1" ? [{
-      sender: "assistant",
-      content: [
-        { type: "text", text: "SECRET-TEXT here" },
-        { type: "tool_use", name: "artifacts", input: { command: "create", content: "SECRET-ARTIFACT-BODY" } },
-        { type: "tool_result", content: [{ type: "text", text: "SECRET-RESULT" }] },
-      ],
-      attachments: [{ file_name: "SECRET-NAME.pdf", file_type: "pdf", extracted_content: "SECRET-FILE-TEXT" }],
-    }] : [];
-    return json({ ...c, chat_messages: [...extra, { sender: "human", text: "hi " + c.name }, { sender: "assistant", text: "Sure — here is a reply about " + c.name + ".\n\nSecond paragraph." }] });
+    // w1 mirrors the shape of a real payload: files[], thinking summaries, Bash tool_use/tool_result.
+    const extra = c.uuid === "w1" ? [
+      { sender: "human", text: "", content: [{ type: "text", text: "what does this need?" }],
+        attachments: [],
+        files: [{ file_kind: "blob", file_name: "student-portfolio.doc", file_uuid: "f1", size_bytes: 20480 },
+                { file_kind: "document", file_name: "brief.pdf", file_uuid: "f2", size_bytes: 3 * 1024 * 1024, document_asset: { url: "u", page_count: 7 } }] },
+      { sender: "assistant", text: "", attachments: [], files: [], content: [
+        { type: "thinking", thinking: "", summaries: [{ summary: "Analyzing requirements from the document" }] },
+        { type: "text", text: "I will read the file." },
+        { type: "tool_use", name: "Bash", input: { description: "Convert the .doc to text and print it", command: "antiword student-portfolio.doc\necho done" } },
+        { type: "tool_result", name: "Bash", is_error: false,
+          content: [{ type: "text", text: "FILE-BODY: Student Achievement Portfolio. " + "x".repeat(300) }, { type: "image", file_uuid: "i1" }],
+          file_deliveries: [{ file_uuid: "d1", path: "/mnt/out/report.docx" }] },
+        { type: "tool_use", name: "artifacts", input: { command: "create", title: "Plan", content: "ARTIFACT-BODY line1\nline2" } },
+      ] },
+    ] : [];
+    const settings = { enabled_web_search: true, enabled_mcp_tools: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`connector-${i}:tool_${i}`, true])) };
+    return json({ ...c, settings, chat_messages: [...extra, { sender: "human", text: "hi " + c.name }, { sender: "assistant", text: "Sure — here is a reply about " + c.name + ".\n\nSecond paragraph." }] });
   }
   return json({}, 404);
 };

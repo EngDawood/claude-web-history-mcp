@@ -75,17 +75,26 @@ non-loopback `Host` header are rejected. Adding or removing an account also requ
 | `list_web_accounts` | Configured account names |
 | `list_web_conversations` | Recent chats, one account or merged from all |
 | `search_web_conversations` | Title search across all accounts |
-| `read_web_conversation` | Full transcript as markdown from an id or a chat link; finds the owning account itself; `offset` pages long ones |
+| `read_web_conversation` | Full transcript as markdown from an id or a chat link; finds the owning account itself; `offset` pages long ones; `tool_chars` caps tool bodies (0 = one line per call) |
 | `save_web_conversation` | Write a transcript to a file |
 | `inspect_web_conversation` | Field names/types of a chat's raw payload, no message text (shareable) |
 | `debug_connection` | Per-account key check, optional raw path |
 
 One expired account never hides results from the others; the failure is listed alongside.
 
+## What a transcript contains
+
+Built from a real payload: message text; **thinking summaries**; **tool calls** (name, description, script
+or inputs) and **tool results** (output text, delivered files, image count); and the **files** you attached
+(name, kind, size, pages). When a file's text was extracted by a tool (e.g. a `.doc` converted with Bash), it
+is in that tool's result. Not included: image or file *bytes*, hidden raw thinking, and artifacts from the
+claude.ai artifact panel (shape not yet verified; run `inspect` on such a chat).
+
 ## Layout
 
 ```
 src/core/history.js      list · search · read · inspect · health · raw   (the one module adapters call)
+src/core/render.js       content blocks and files -> markdown
 src/core/shape.js        payload shape describer used by inspect
 src/core/claude-web.js   HTTP client for claude.ai's endpoints, markdown rendering
 src/core/credentials.js  account names + key storage

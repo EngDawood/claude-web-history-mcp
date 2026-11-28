@@ -10,12 +10,22 @@ const SHOW = new Set([
 ]);
 const TOOL_KEYS = new Set(["name"]);
 const MAX_DEPTH = 8;
+const MAX_KEYS = 25;
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// Only enum-like values may be shown: a single short token, never a sentence, path or command line.
+const ENUM = /^[\w.-]{1,32}$/;
+const ENUM_BY_KEY = {
+  command: /^[a-z_]{1,20}$/,
+  mime_type: /^[\w.+-]+\/[\w.+-]+$/,
+  media_type: /^[\w.+-]+\/[\w.+-]+$/,
+};
 
 function scalar(values, key, force) {
   const strs = values.filter((v) => typeof v === "string");
   if (strs.length === values.length) {
-    if ((force || SHOW.has(key)) && strs.every((s) => s.length <= 40)) {
+    const pattern = ENUM_BY_KEY[key] || ENUM;
+    if ((force || SHOW.has(key)) && strs.every((s) => pattern.test(s))) {
       return [...new Set(strs)].map((s) => `"${s}"`).join("|");
     }
     return `string(${Math.max(...strs.map((s) => s.length))})`;
@@ -41,6 +51,11 @@ function merge(values, key, depth, force) {
 // (a tool_use block's `name` is a tool name; a top-level `name` is a chat title, so it is not global).
 function objectShape(list, depth, showKeys) {
   const keys = [...new Set(list.flatMap((o) => Object.keys(o)))];
+  if (keys.length > MAX_KEYS) {
+    // A map keyed by ids or names (e.g. enabled tools): count it, don't list (or leak) the keys.
+    const values = list.flatMap((o) => Object.values(o));
+    return { _map_with_keys: keys.length, _values: merge(values, "", depth + 1) };
+  }
   const out = {};
   for (const k of keys) {
     const have = list.filter((o) => o[k] !== undefined);

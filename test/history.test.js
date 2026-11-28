@@ -54,18 +54,40 @@ assert.throws(() => parseConversationId("../../etc"), /Not a conversation id/);
 c = await history.read("https://claude.ai/chat/p1?artifact=zzz");
 assert.equal(c.convo.account, "personal");
 
-// inspect: structure only, never message text, file names or artifact bodies
+// inspect: structure only, never message text, file names, tool scripts or artifact bodies
 const i = await inspect("https://claude.ai/chat/w1", { account: "work" });
 const dump = JSON.stringify(i.shape);
 assert.equal(i.account, "work");
-assert.ok(!dump.includes("SECRET"), "inspect must not leak content");
+for (const secret of ["FILE-BODY", "student-portfolio", "ARTIFACT-BODY", "antiword", "Quarterly report", "connector-7", "tool_7"]) {
+  assert.ok(!dump.includes(secret), `inspect must not leak "${secret}"`);
+}
 assert.match(dump, /tool_use/);
-assert.match(dump, /"name":"\\"artifacts\\""/);   // tool name shown on tool_use blocks
-assert.match(dump, /"name":"string\(16\)"/);        // ...but the chat title is only a length
-assert.match(dump, /artifacts|command/);          // keys and enum-like values are shown
-assert.match(dump, /extracted_content/);          // attachment field name is visible
-assert.match(dump, /string\(\d+\)/);              // strings appear only as lengths
+assert.match(dump, /"name":"\\"Bash\\"\|\\"artifacts\\""/);   // tool names shown on tool_use blocks
+assert.match(dump, /summaries/);                              // thinking summaries exist
+assert.match(dump, /file_kind/);                              // message.files[] fields are visible
+assert.match(dump, /_map_with_keys":40/);                     // big maps are counted, not listed
+assert.match(dump, /string\(\d+\)/);                          // strings appear only as lengths
 await assert.rejects(() => inspect("nope"), /not found/);
+
+// read: the whole conversation, built from the real block shapes
+const full = (await history.read("w1", { account: "work" })).markdown;
+assert.match(full, /what does this need\?/);
+assert.match(full, /student-portfolio\.doc \(blob, 20 KB\)/);        // files[] shown (attachments[] is empty)
+assert.match(full, /brief\.pdf \(document, 3\.0 MB, 7 pages\)/);
+assert.match(full, /Thinking: Analyzing requirements from the document/);
+assert.match(full, /\*\*Tool: Bash\*\* — Convert the \.doc to text and print it/);
+assert.match(full, /```bash\nantiword student-portfolio\.doc\necho done\n```/);
+assert.match(full, /FILE-BODY: Student Achievement Portfolio/);       // tool output = the file's text
+assert.match(full, /1 image\(s\) · delivered: \/mnt\/out\/report\.docx/);
+assert.match(full, /ARTIFACT-BODY line1\nline2/);                    // unknown tools: long string inputs kept
+
+// toolChars caps bodies; 0 means one line per tool call
+const capped = (await history.read("w1", { account: "work", toolChars: 20 })).markdown;
+assert.match(capped, /truncated \d+ chars/);
+const brief = (await history.read("w1", { account: "work", toolChars: 0 })).markdown;
+assert.match(brief, /\*\*Tool: Bash\*\* — Convert the \.doc/);
+assert.ok(!brief.includes("antiword") && !brief.includes("FILE-BODY") && !brief.includes("ARTIFACT-BODY"));
+assert.match(brief, /\*\*Result \(Bash\)\*\*/);
 
 // health: per account, no key material in the result
 const h = await history.health();
