@@ -45,7 +45,7 @@ assert.equal(j.convo.account, "personal");
 // raw structure: field names only
 [st, j] = await getJson("api/inspect?uuid=w1&account=work");
 assert.equal(st, 200);
-assert.ok(!JSON.stringify(j).includes("SECRET"));
+assert.ok(!JSON.stringify(j).includes("FILE-BODY"));
 assert.ok(j.shape.chat_messages);
 
 [st, j] = await getJson("api/status");

@@ -127,16 +127,19 @@ server.registerTool(
       uuid: z.string().describe("Conversation uuid from list/search, or a full claude.ai/chat/... link"),
       account: accountArg,
       include_timestamps: z.boolean().default(false),
+      tool_chars: z.number().int().min(0).default(8000)
+        .describe("Max chars kept per tool input/output (scripts, command output). 0 = one line per tool call"),
       max_chars: z.number().int().min(1000).default(60000)
         .describe("Truncate very long transcripts to keep context manageable"),
       offset: z.number().int().min(0).default(0)
         .describe("Start reading at this character (to page through a long transcript)"),
     },
   },
-  run(async ({ uuid, account, include_timestamps, max_chars, offset }) => {
+  run(async ({ uuid, account, include_timestamps, tool_chars, max_chars, offset }) => {
     const { convo, markdown } = await history.read(uuid, {
       account,
       includeTimestamps: include_timestamps,
+      toolChars: tool_chars,
     });
     const end = offset + max_chars;
     let out = markdown.slice(offset, end);

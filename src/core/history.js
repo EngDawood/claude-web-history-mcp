@@ -133,9 +133,9 @@ async function fromOwner(ref, account, fn) {
 }
 
 /** One full conversation (id or chat link), from whichever account owns it. */
-export async function read(ref, { account, includeTimestamps = false } = {}) {
+export async function read(ref, { account, includeTimestamps = false, toolChars } = {}) {
   return fromOwner(ref, account, async (acc, id) => {
-    const convo = await getConversation(acc, id);
+    const convo = await getConversation(acc, id, { toolChars });
     return { convo, markdown: toMarkdown(convo, { includeTimestamps }) };
   });
 }

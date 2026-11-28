@@ -8,6 +8,7 @@
 
 import { createHash } from "node:crypto";
 import { readKey, redact } from "./credentials.js";
+import { renderBlocks, describeFiles, DEFAULT_TOOL_CHARS } from "./render.js";
 
 const BASE = process.env.CLAUDE_WEB_BASE || "https://claude.ai";
 
@@ -164,33 +165,16 @@ export async function getConversationRaw(account, uuid) {
   return api(account, EP.conversation(orgId, uuid));
 }
 
-export async function getConversation(account, uuid) {
+export async function getConversation(account, uuid, { toolChars = DEFAULT_TOOL_CHARS } = {}) {
   const data = await getConversationRaw(account, uuid);
 
-  const messages = (data.chat_messages || []).map((m) => {
-    // Newer payloads put text in content[] blocks; older ones in .text
-    let text = "";
-    if (Array.isArray(m.content)) {
-      text = m.content
-        .map((block) => {
-          if (block.type === "text") return block.text || "";
-          if (block.type === "thinking") return null;
-          if (block.type === "tool_use") return `\n[tool_use: ${block.name}]\n`;
-          if (block.type === "tool_result") return `\n[tool_result]\n`;
-          return null;
-        })
-        .filter(Boolean)
-        .join("\n");
-    }
-    if (!text) text = m.text || "";
-
-    return {
-      sender: m.sender === "human" ? "Human" : "Assistant",
-      text,
-      created_at: m.created_at,
-      attachments: (m.attachments || []).map((a) => a.file_name).filter(Boolean),
-    };
-  });
+  const messages = (data.chat_messages || []).map((m) => ({
+    sender: m.sender === "human" ? "Human" : "Assistant",
+    // content[] blocks (text, thinking summaries, tool calls and results); older payloads use .text
+    text: renderBlocks(m.content, { toolChars }) || m.text || "",
+    created_at: m.created_at,
+    attachments: describeFiles(m.files, m.attachments),
+  }));
 
   return {
     account,

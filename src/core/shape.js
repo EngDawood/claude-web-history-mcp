@@ -10,12 +10,45 @@ const SHOW = new Set([
 ]);
 const TOOL_KEYS = new Set(["name"]);
 const MAX_DEPTH = 8;
+const MAX_KEYS = 25;
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// Only enum-like values may be shown: a single short token, never a sentence, path or command line.
+const ENUM = /^[\w.-]{1,32}$/;
+const ENUM_BY_KEY = {
+  command: /^[a-z_]{1,20}$/,
+  mime_type: /^[\w.+-]+\/[\w.+-]+$/,
+  media_type: /^[\w.+-]+\/[\w.+-]+$/,
+};
+
+// URL / path fields: show the PATTERN (ids and file names masked), so endpoints can be seen
+// without exposing anything about the content. Only for keys that are clearly URLs or paths.
+const URLISH_KEY = /(^|_)(url|path|href|uri)$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function pathPattern(s) {
+  if (s.length > 300 || /\s/.test(s)) return null;
+  const m = /^(https:\/\/claude\.ai)?(\/[^?#]*)(\?[^#]*)?/.exec(s);
+  if (!m) return null;
+  const segs = m[2].split("/").map((seg) => {
+    if (seg === "" || /^[A-Za-z][A-Za-z_-]{0,30}$/.test(seg)) return seg;
+    if (UUID.test(seg)) return "{uuid}";
+    const ext = /^.+\.([A-Za-z0-9]{1,6})$/.exec(seg);
+    return ext ? `{name}.${ext[1]}` : "{id}";
+  });
+  const query = m[3] ? "?" + m[3].slice(1).split("&").map((kv) => kv.split("=")[0] + "={…}").join("&") : "";
+  return `${m[1] ? "https://claude.ai" : ""}${segs.join("/")}${query}`;
+}
 
 function scalar(values, key, force) {
   const strs = values.filter((v) => typeof v === "string");
+  if (strs.length === values.length && URLISH_KEY.test(key)) {
+    const pats = strs.map(pathPattern);
+    if (pats.every(Boolean)) return [...new Set(pats)].slice(0, 6).join(" | ");
+  }
   if (strs.length === values.length) {
-    if ((force || SHOW.has(key)) && strs.every((s) => s.length <= 40)) {
+    const pattern = ENUM_BY_KEY[key] || ENUM;
+    if ((force || SHOW.has(key)) && strs.every((s) => pattern.test(s))) {
       return [...new Set(strs)].map((s) => `"${s}"`).join("|");
     }
     return `string(${Math.max(...strs.map((s) => s.length))})`;
@@ -41,6 +74,11 @@ function merge(values, key, depth, force) {
 // (a tool_use block's `name` is a tool name; a top-level `name` is a chat title, so it is not global).
 function objectShape(list, depth, showKeys) {
   const keys = [...new Set(list.flatMap((o) => Object.keys(o)))];
+  if (keys.length > MAX_KEYS) {
+    // A map keyed by ids or names (e.g. enabled tools): count it, don't list (or leak) the keys.
+    const values = list.flatMap((o) => Object.values(o));
+    return { _map_with_keys: keys.length, _values: merge(values, "", depth + 1) };
+  }
   const out = {};
   for (const k of keys) {
     const have = list.filter((o) => o[k] !== undefined);
