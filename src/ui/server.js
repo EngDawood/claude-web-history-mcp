@@ -129,10 +129,16 @@ async function route(method, path, q, req) {
     });
   }
 
-  if (path === "/api/conversation") {
-    const uuid = q.get("uuid") || "";
-    if (!/^[\w-]{1,64}$/.test(uuid)) throw bad("Bad uuid");
-    return history.read(uuid, { account });
+  if (path === "/api/conversation" || path === "/api/inspect") {
+    const ref = q.get("uuid") || "";
+    try {
+      history.parseConversationId(ref);
+    } catch (e) {
+      throw bad(e.message);
+    }
+    return path === "/api/inspect"
+      ? history.inspect(ref, { account })
+      : history.read(ref, { account });
   }
 
   throw bad("Not found", 404);

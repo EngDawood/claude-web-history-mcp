@@ -38,6 +38,16 @@ assert.match(j.markdown, /# mcp server for chrome/);
 [st] = await getJson("api/conversation?uuid=..%2Fx");
 assert.equal(st, 400);
 
+// a pasted chat link works the same as an id
+[st, j] = await getJson("api/conversation?uuid=" + encodeURIComponent("https://claude.ai/chat/p1?artifact=zzz"));
+assert.equal(j.convo.account, "personal");
+
+// raw structure: field names only
+[st, j] = await getJson("api/inspect?uuid=w1&account=work");
+assert.equal(st, 200);
+assert.ok(!JSON.stringify(j).includes("SECRET"));
+assert.ok(j.shape.chat_messages);
+
 [st, j] = await getJson("api/status");
 assert.equal(j.find((s) => s.name === "work").ok, true);
 assert.equal(j.find((s) => s.name === "dead").ok, false);

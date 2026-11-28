@@ -31,7 +31,16 @@ globalThis.fetch = async (url, init = {}) => {
     }
     const c = d.chats.find((x) => x.uuid === m[1]);
     if (!c) return json({}, 404);
-    return json({ ...c, chat_messages: [{ sender: "human", text: "hi " + c.name }, { sender: "assistant", text: "Sure — here is a reply about " + c.name + ".\n\nSecond paragraph." }] });
+    const extra = c.uuid === "w1" ? [{
+      sender: "assistant",
+      content: [
+        { type: "text", text: "SECRET-TEXT here" },
+        { type: "tool_use", name: "artifacts", input: { command: "create", content: "SECRET-ARTIFACT-BODY" } },
+        { type: "tool_result", content: [{ type: "text", text: "SECRET-RESULT" }] },
+      ],
+      attachments: [{ file_name: "SECRET-NAME.pdf", file_type: "pdf", extracted_content: "SECRET-FILE-TEXT" }],
+    }] : [];
+    return json({ ...c, chat_messages: [...extra, { sender: "human", text: "hi " + c.name }, { sender: "assistant", text: "Sure — here is a reply about " + c.name + ".\n\nSecond paragraph." }] });
   }
   return json({}, 404);
 };

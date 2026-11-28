@@ -124,7 +124,7 @@ server.registerTool(
       "Fetch the full transcript of one claude.ai conversation as markdown. " +
       "If `account` is omitted, every account is tried until one owns the uuid.",
     inputSchema: {
-      uuid: z.string().describe("Conversation uuid from list/search"),
+      uuid: z.string().describe("Conversation uuid from list/search, or a full claude.ai/chat/... link"),
       account: accountArg,
       include_timestamps: z.boolean().default(false),
       max_chars: z.number().int().min(1000).default(60000)
@@ -158,7 +158,7 @@ server.registerTool(
       "Fetch a claude.ai conversation and write it to disk as markdown — useful for " +
       "parking it in the repo (e.g. docs/context/) so it persists across sessions.",
     inputSchema: {
-      uuid: z.string().describe("Conversation uuid"),
+      uuid: z.string().describe("Conversation uuid or a full claude.ai/chat/... link"),
       account: accountArg,
       path: z.string().describe("Destination file path, e.g. ./docs/context/design-chat.md"),
       include_timestamps: z.boolean().default(false),
@@ -175,6 +175,26 @@ server.registerTool(
     return ok(
       `Saved "${convo.name}" (${convo.messages.length} messages, account ${convo.account}) to ${abs}`
     );
+  })
+);
+
+/* ------------------------------------------------------------- inspect ---- */
+server.registerTool(
+  "inspect_web_conversation",
+  {
+    title: "Inspect a conversation's raw structure",
+    description:
+      "Show the field names, types and sizes of a conversation's raw payload (attachments, " +
+      "artifacts, tool blocks...) WITHOUT any message text. Use it to see what data exists " +
+      "before asking for more of it.",
+    inputSchema: {
+      uuid: z.string().describe("Conversation uuid or a full claude.ai/chat/... link"),
+      account: accountArg,
+    },
+  },
+  run(async ({ uuid, account }) => {
+    const { account: acc, shape } = await history.inspect(uuid, { account });
+    return ok(`account: ${acc}\n\n\`\`\`json\n${JSON.stringify(shape, null, 2)}\n\`\`\``);
   })
 );
 

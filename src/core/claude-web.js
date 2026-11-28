@@ -159,9 +159,13 @@ export async function listConversations(account, { limit = 30, offset = 0 } = {}
 }
 
 /** Fetch a single conversation (with all messages) from one account. */
-export async function getConversation(account, uuid) {
+export async function getConversationRaw(account, uuid) {
   const orgId = await getOrgId(account);
-  const data = await api(account, EP.conversation(orgId, uuid));
+  return api(account, EP.conversation(orgId, uuid));
+}
+
+export async function getConversation(account, uuid) {
+  const data = await getConversationRaw(account, uuid);
 
   const messages = (data.chat_messages || []).map((m) => {
     // Newer payloads put text in content[] blocks; older ones in .text

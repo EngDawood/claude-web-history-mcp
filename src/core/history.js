@@ -1,11 +1,12 @@
 /**
  * History module: the one place that knows how several claude.ai accounts are
- * queried together. Adapters (MCP server, web UI, setup CLI) call these five
+ * queried together. Adapters (MCP server, web UI, setup CLI) call these
  * functions and only format the results.
  *
  *   list(...)    -> { items, errors }          merged across accounts, newest first
  *   search(...)  -> { items, scanned, errors } title search across accounts
- *   read(...)    -> { convo, markdown }        one full conversation
+ *   read(...)    -> { convo, markdown }        one full conversation (id or chat link)
+ *   inspect(...) -> { account, shape }         payload field names/types, no text
  *   health(...)  -> [{ name, source, ok, org, latest, error }]
  *   raw(...)     -> parsed JSON                debugging passthrough
  *
@@ -15,9 +16,11 @@
  */
 
 import { listAccounts } from "./credentials.js";
+import { describeShape } from "./shape.js";
 import {
   listConversations,
   getConversation,
+  getConversationRaw,
   getOrgId,
   toMarkdown,
   rawGet,
@@ -91,25 +94,61 @@ export async function search({ query, account, maxScan = 300 }) {
 }
 
 /**
- * One full conversation. With an explicit account only that one is asked;
- * otherwise each account is tried until one has it.
+ * A conversation id from a bare id or a claude.ai chat link
+ * (https://claude.ai/chat/<id>?artifact=...). Anything else throws.
  */
-export async function read(uuid, { account, includeTimestamps = false } = {}) {
+export function parseConversationId(input) {
+  const s = String(input ?? "").trim();
+  try {
+    const u = new URL(/^claude\.ai\//i.test(s) ? `https://${s}` : s);
+    const m = /\/chat\/([\w-]+)/.exec(u.pathname);
+    if (m) return m[1];
+  } catch {
+    /* not a URL */
+  }
+  if (/^[\w-]{1,64}$/.test(s)) return s;
+  throw new Error(`Not a conversation id or claude.ai chat link: "${s.slice(0, 80)}"`);
+}
+
+/**
+ * Run fn(account, id) against the account that owns the conversation. With an
+ * explicit account only that one is asked; otherwise each is tried in turn.
+ */
+async function fromOwner(ref, account, fn) {
+  const id = parseConversationId(ref);
   const accounts = resolveAccounts(account);
   const problems = [];
   for (const acc of accounts) {
     try {
-      const convo = await getConversation(acc, uuid);
-      return { convo, markdown: toMarkdown(convo, { includeTimestamps }) };
+      return await fn(acc, id);
     } catch (e) {
       const notMine = e instanceof HttpError && (e.status === 404 || e.status === 400);
       if (accounts.length === 1 || !notMine) problems.push(e.message);
     }
   }
   throw new Error(
-    `Conversation ${uuid} not found in ${accounts.join(", ")}.` +
+    `Conversation ${id} not found in ${accounts.join(", ")}.` +
       (problems.length ? `\n${problems.join("\n")}` : "")
   );
+}
+
+/** One full conversation (id or chat link), from whichever account owns it. */
+export async function read(ref, { account, includeTimestamps = false } = {}) {
+  return fromOwner(ref, account, async (acc, id) => {
+    const convo = await getConversation(acc, id);
+    return { convo, markdown: toMarkdown(convo, { includeTimestamps }) };
+  });
+}
+
+/**
+ * Field names, types and sizes of the raw conversation payload, no message
+ * text. Safe to share when an endpoint's shape needs to be looked at.
+ */
+export async function inspect(ref, { account } = {}) {
+  return fromOwner(ref, account, async (acc, id) => ({
+    account: acc,
+    shape: describeShape(await getConversationRaw(acc, id)),
+  }));
 }
 
 /** Is each account's key alive? One cheap probe per account. */
