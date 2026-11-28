@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude History</title>
+<style>
+  :root {
+    --bg: #faf9f6; --panel: #ffffff; --line: #e4e1da; --text: #1f1d1a; --muted: #6f6a60;
+    --accent: #c15f3c; --accent-ink: #ffffff; --ok: #2f7d4f; --bad: #b3372b; --chip: #f0ede6;
+    --human: #f0ede6; --assistant: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191816; --panel: #22211e; --line: #34322d; --text: #ece9e2; --muted: #9a958a;
+      --accent: #d97757; --accent-ink: #1a1816; --ok: #5cb87f; --bad: #ec7b6f; --chip: #2d2b27;
+      --human: #2d2b27; --assistant: #22211e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .app { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; height: 100vh; }
+  .side { display: flex; flex-direction: column; border-inline-end: 1px solid var(--line);
+          background: var(--panel); min-height: 0; }
+  .top { padding: 14px 14px 10px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 15px; margin: 0 0 10px; letter-spacing: .2px; }
+  form { display: flex; gap: 6px; }
+  input[type=search] { flex: 1; min-width: 0; padding: 9px 11px; border: 1px solid var(--line);
+         border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+  input[type=search]:focus-visible, button:focus-visible, .item:focus-visible, .chip:focus-visible
+    { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel);
+           color: var(--text); border-radius: 8px; padding: 8px 12px; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .accounts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+          background: var(--chip); border: 1px solid transparent; cursor: pointer; font-size: 13px; }
+  .chip[aria-pressed=true] { border-color: var(--accent); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+  .note { padding: 8px 14px; font-size: 13px; color: var(--muted); }
+  .errors { margin: 8px 14px 0; padding: 8px 10px; border-radius: 8px; font-size: 13px;
+            border: 1px solid var(--bad); color: var(--bad); }
+  .list { overflow-y: auto; flex: 1; min-height: 0; }
+  .item { display: block; width: 100%; text-align: start; border: 0; border-bottom: 1px solid var(--line);
+          border-radius: 0; padding: 10px 14px; background: transparent; }
+  .item:hover, .item[aria-current=true] { background: var(--chip); }
+  .item .t { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .m { font-size: 12.5px; color: var(--muted); display: flex; gap: 8px; margin-top: 2px; }
+  .badge { background: var(--chip); border-radius: 4px; padding: 0 6px; color: var(--text); }
+  .more { margin: 10px 14px; width: calc(100% - 28px); }
+  .reader { overflow-y: auto; min-height: 0; padding: 22px clamp(16px, 4vw, 48px); }
+  .empty { color: var(--muted); margin-top: 18vh; text-align: center; }
+  .reader h2 { margin: 0 0 4px; font-size: 20px; }
+  .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+  .actions { display: flex; gap: 8px; margin-bottom: 18px; }
+  .msg { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px;
+         background: var(--assistant); max-width: 80ch; }
+  .msg.human { background: var(--human); }
+  .who { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 46vh 1fr; height: 100vh; }
+    .side { border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="top">
+      <h1>Claude history</h1>
+      <form id="f" role="search">
+        <input id="q" type="search" placeholder="Search titles in all accounts…" autocomplete="off" aria-label="Search titles">
+        <button class="primary" type="submit">Search</button>
+      </form>
+      <div class="accounts" id="accounts" role="group" aria-label="Accounts"></div>
+    </div>
+    <div class="note" id="note"></div>
+    <div id="errors" hidden></div>
+    <div class="list" id="list"></div>
+  </aside>
+  <main class="reader" id="reader" aria-live="polite">
+    <p class="empty">Pick a conversation to read it here.</p>
+  </main>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { accounts: [], statuses: {}, account: "", mode: "recent", q: "", items: [], offset: 0, active: "" };
+
+async function get(path, params = {}) {
+  const u = new URL(path.replace(/^\//, ""), location.href);
+  for (const [k, v] of Object.entries(params)) if (v !== "" && v != null) u.searchParams.set(k, v);
+  const r = await fetch(u);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+const el = (tag, props = {}, ...kids) => {
+  const n = Object.assign(document.createElement(tag), props);
+  for (const k of kids) n.append(k);
+  return n;
+};
+const fmt = (s) => (s ? new Date(s).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "");
+
+function renderAccounts() {
+  const box = $("accounts");
+  box.replaceChildren();
+  const make = (name, label) => {
+    const st = state.statuses[name];
+    const chip = el("button", { className: "chip", type: "button", title: st?.error || st?.org || "" });
+    chip.setAttribute("aria-pressed", String(state.account === name));
+    chip.append(el("span", { className: "dot " + (name ? (st ? (st.ok ? "ok" : "bad") : "") : "") }), label);
+    chip.onclick = () => { state.account = name; renderAccounts(); run(); };
+    box.append(chip);
+  };
+  make("", "All accounts");
+  for (const a of state.accounts) make(a.name, a.name);
+}
+
+function renderErrors(errors = []) {
+  const box = $("errors");
+  box.hidden = errors.length === 0;
+  box.className = "errors";
+  box.replaceChildren(...errors.map((e) => el("div", { textContent: `${e.account}: ${e.message.split("\n")[0]}` })));
+}
+
+function renderList(append = false) {
+  const list = $("list");
+  if (!append) list.replaceChildren();
+  list.querySelector(".more")?.remove();
+  for (const it of state.items.slice(append ? state.rendered : 0)) {
+    const b = el("button", { className: "item", type: "button" });
+    b.dataset.uuid = it.uuid;
+    b.setAttribute("aria-current", String(it.uuid === state.active));
+    b.append(
+      el("span", { className: "t", textContent: it.name, dir: "auto" }),
+      el("span", { className: "m" }, el("span", { className: "badge", textContent: it.account }), fmt(it.updated_at))
+    );
+    b.onclick = () => open(it);
+    list.append(b);
+  }
+  state.rendered = state.items.length;
+  if (state.items.length === 0) list.append(el("div", { className: "note", textContent: "No conversations." }));
+  if (state.mode === "recent" && state.items.length) {
+    const more = el("button", { className: "more", type: "button", textContent: "Load more" });
+    more.onclick = () => { state.offset += 30; run(true); };
+    list.append(more);
+  }
+}
+
+async function run(append = false) {
+  const note = $("note");
+  try {
+    if (!append) { state.offset = 0; state.items = []; }
+    if (state.q) {
+      state.mode = "search";
+      note.textContent = "Searching…";
+      const r = await get("api/search", { q: state.q, account: state.account });
+      state.items = r.items;
+      note.textContent = `${r.items.length} match(es) in ${r.scanned} titles scanned`;
+      renderErrors(r.errors);
+    } else {
+      state.mode = "recent";
+      note.textContent = "Loading…";
+      const r = await get("api/conversations", { account: state.account, limit: 30, offset: state.offset });
+      state.items = state.items.concat(r.items);
+      note.textContent = `${state.items.length} recent conversation(s)`;
+      renderErrors(r.errors);
+    }
+    renderList(append);
+  } catch (e) {
+    note.textContent = "";
+    renderErrors([{ account: "error", message: e.message }]);
+  }
+}
+
+async function open(it) {
+  state.active = it.uuid;
+  document.querySelectorAll(".item").forEach((n) => n.setAttribute("aria-current", String(n.dataset.uuid === it.uuid)));
+  const rd = $("reader");
+  rd.replaceChildren(el("p", { className: "empty", textContent: "Loading…" }));
+  try {
+    const { convo, markdown } = await get("api/conversation", { uuid: it.uuid, account: it.account });
+    const nodes = [
+      el("h2", { textContent: convo.name, dir: "auto" }),
+      el("div", { className: "meta", textContent: `${convo.account} · ${convo.messages.length} messages · updated ${fmt(convo.updated_at)}${convo.model ? " · " + convo.model : ""}` }),
+    ];
+    const copy = el("button", { type: "button", textContent: "Copy as markdown" });
+    copy.onclick = async () => { await navigator.clipboard.writeText(markdown); copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy as markdown"), 1500); };
+    const dl = el("button", { type: "button", textContent: "Download .md" });
+    dl.onclick = () => {
+      const a = el("a", { href: URL.createObjectURL(new Blob([markdown], { type: "text/markdown" })), download: (convo.name || "conversation").replace(/[^\w؀-ۿ -]+/g, "_").slice(0, 60) + ".md" });
+      a.click(); URL.revokeObjectURL(a.href);
+    };
+    nodes.push(el("div", { className: "actions" }, copy, dl));
+    for (const m of convo.messages) {
+      const human = m.sender === "Human";
+      nodes.push(el("div", { className: "msg " + (human ? "human" : "assistant") },
+        el("div", { className: "who", textContent: m.sender }),
+        el("div", { className: "body", textContent: m.text, dir: "auto" })));
+    }
+    rd.replaceChildren(...nodes);
+    rd.scrollTop = 0;
+  } catch (e) {
+    rd.replaceChildren(el("p", { className: "empty", textContent: e.message }));
+  }
+}
+
+$("f").onsubmit = (e) => { e.preventDefault(); state.q = $("q").value.trim(); run(); };
+$("q").addEventListener("input", () => { if (!$("q").value.trim() && state.q) { state.q = ""; run(); } });
+
+(async () => {
+  state.accounts = await get("api/accounts");
+  renderAccounts();
+  if (state.accounts.length === 0) {
+    $("note").textContent = "No accounts yet. In a terminal run: node setup.js add <name>";
+    return;
+  }
+  run();
+  const sts = await get("api/status");
+  state.statuses = Object.fromEntries(sts.map((s) => [s.name, s]));
+  renderAccounts();
+})();
+</script>
+</body>
+</html>

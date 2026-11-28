@@ -1,0 +1,26 @@
+{
+  "name": "claude-web-history-mcp",
+  "version": "0.2.0",
+  "description": "Read-only MCP server exposing claude.ai web conversation history (multiple accounts) to Claude Code",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "claude-web-history-mcp": "index.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "setup": "node setup.js",
+    "check": "node setup.js check",
+    "start": "node index.js",
+    "test": "node test/mock.test.js && node test/ui.test.js",
+    "ui": "node ui.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@napi-rs/keyring": "^1.1.0",
+    "zod": "^3.23.8"
+  },
+  "license": "MIT"
+}
