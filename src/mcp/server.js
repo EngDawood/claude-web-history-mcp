@@ -5,29 +5,27 @@ import { z } from "zod";
 import { writeFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-import {
-  listConversations,
-  searchConversations,
-  findConversation,
-  forAccounts,
-  resolveAccounts,
-  toMarkdown,
-  getOrgId,
-  rawGet,
-} from "./claude-web.js";
-import { listAccounts, keychainAvailable, redact } from "./credentials.js";
+import * as history from "../core/history.js";
+import { listAccounts, keychainAvailable, redact } from "../core/credentials.js";
 
 const server = new McpServer({
   name: "claude-web-history",
-  version: "0.3.0",
+  version: "0.4.0",
 });
 
 const ok = (text) => ({ content: [{ type: "text", text: redact(text) }] });
 
-const fail = (e) => ({
-  content: [{ type: "text", text: redact(`Error: ${e.message}`) }],
-  isError: true,
-});
+/** Adapter helper: run a handler, turn a thrown error into an MCP error result. */
+const run = (handler) => async (args) => {
+  try {
+    return await handler(args);
+  } catch (e) {
+    return {
+      content: [{ type: "text", text: redact(`Error: ${e.message}`) }],
+      isError: true,
+    };
+  }
+};
 
 const accountArg = z
   .string()
@@ -51,16 +49,16 @@ server.registerTool(
     title: "List configured claude.ai accounts",
     description:
       "List the claude.ai accounts this server can read (names only, never keys). " +
-      "Add accounts from a terminal with `node setup.js add <name>`.",
+      "Add accounts with `npm run setup -- add <name>` or in the web UI (`npm run ui`).",
     inputSchema: {},
   },
-  async () => {
+  run(async () => {
     const accounts = listAccounts();
     if (accounts.length === 0) {
-      return ok("No accounts configured. Run `node setup.js add <name>` in a terminal.");
+      return ok("No accounts configured. Run `npm run setup -- add <name>` in a terminal.");
     }
     return ok(accounts.map((a) => `- ${a.name}  (key in ${a.source})`).join("\n"));
-  }
+  })
 );
 
 /* ---------------------------------------------------------------- list ---- */
@@ -79,24 +77,14 @@ server.registerTool(
       offset: z.number().int().min(0).default(0).describe("Pagination offset"),
     },
   },
-  async ({ account, limit, offset }) => {
-    try {
-      const accounts = resolveAccounts(account);
-      const { results, errors } = await forAccounts(accounts, (a) =>
-        listConversations(a, { limit, offset })
-      );
-      const rows = results
-        .flat()
-        .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
-      if (rows.length === 0) return ok("No conversations found." + errorBlock(errors));
-      return ok(
-        `Found ${rows.length} conversation(s):\n\n${rows.map(fmtRow).join("\n")}` +
-          errorBlock(errors)
-      );
-    } catch (e) {
-      return fail(e);
-    }
-  }
+  run(async ({ account, limit, offset }) => {
+    const { items, errors } = await history.list({ account, limit, offset });
+    if (items.length === 0) return ok("No conversations found." + errorBlock(errors));
+    return ok(
+      `Found ${items.length} conversation(s):\n\n${items.map(fmtRow).join("\n")}` +
+        errorBlock(errors)
+    );
+  })
 );
 
 /* -------------------------------------------------------------- search ---- */
@@ -115,20 +103,16 @@ server.registerTool(
         .describe("Max conversations to scan per account (newest first)"),
     },
   },
-  async ({ query, account, max_scan }) => {
-    try {
-      const { hits, scanned, errors } = await searchConversations({
-        query,
-        account,
-        maxScan: max_scan,
-      });
-      const head = `Scanned ${scanned} conversation title(s); ${hits.length} match(es).`;
-      if (hits.length === 0) return ok(head + errorBlock(errors));
-      return ok(`${head}\n\n${hits.map(fmtRow).join("\n")}` + errorBlock(errors));
-    } catch (e) {
-      return fail(e);
-    }
-  }
+  run(async ({ query, account, max_scan }) => {
+    const { items, scanned, errors } = await history.search({
+      query,
+      account,
+      maxScan: max_scan,
+    });
+    const head = `Scanned ${scanned} conversation title(s); ${items.length} match(es).`;
+    if (items.length === 0) return ok(head + errorBlock(errors));
+    return ok(`${head}\n\n${items.map(fmtRow).join("\n")}` + errorBlock(errors));
+  })
 );
 
 /* ---------------------------------------------------------------- read ---- */
@@ -149,22 +133,20 @@ server.registerTool(
         .describe("Start reading at this character (to page through a long transcript)"),
     },
   },
-  async ({ uuid, account, include_timestamps, max_chars, offset }) => {
-    try {
-      const convo = await findConversation(uuid, account);
-      const md = toMarkdown(convo, { includeTimestamps: include_timestamps });
-      const end = offset + max_chars;
-      let out = md.slice(offset, end);
-      if (end < md.length) {
-        out +=
-          `\n\n_[truncated: showing chars ${offset}-${end} of ${md.length}; ` +
-          `${convo.messages.length} messages total. Call again with offset=${end}]_\n`;
-      }
-      return ok(out);
-    } catch (e) {
-      return fail(e);
+  run(async ({ uuid, account, include_timestamps, max_chars, offset }) => {
+    const { convo, markdown } = await history.read(uuid, {
+      account,
+      includeTimestamps: include_timestamps,
+    });
+    const end = offset + max_chars;
+    let out = markdown.slice(offset, end);
+    if (end < markdown.length) {
+      out +=
+        `\n\n_[truncated: showing chars ${offset}-${end} of ${markdown.length}; ` +
+        `${convo.messages.length} messages total. Call again with offset=${end}]_\n`;
     }
-  }
+    return ok(out);
+  })
 );
 
 /* ---------------------------------------------------------------- save ---- */
@@ -182,20 +164,18 @@ server.registerTool(
       include_timestamps: z.boolean().default(false),
     },
   },
-  async ({ uuid, account, path, include_timestamps }) => {
-    try {
-      const convo = await findConversation(uuid, account);
-      const md = toMarkdown(convo, { includeTimestamps: include_timestamps });
-      const abs = resolve(process.cwd(), path);
-      await mkdir(dirname(abs), { recursive: true });
-      await writeFile(abs, md, "utf8");
-      return ok(
-        `Saved "${convo.name}" (${convo.messages.length} messages, account ${convo.account}) to ${abs}`
-      );
-    } catch (e) {
-      return fail(e);
-    }
-  }
+  run(async ({ uuid, account, path, include_timestamps }) => {
+    const { convo, markdown } = await history.read(uuid, {
+      account,
+      includeTimestamps: include_timestamps,
+    });
+    const abs = resolve(process.cwd(), path);
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, markdown, "utf8");
+    return ok(
+      `Saved "${convo.name}" (${convo.messages.length} messages, account ${convo.account}) to ${abs}`
+    );
+  })
 );
 
 /* --------------------------------------------------------------- debug ---- */
@@ -212,33 +192,19 @@ server.registerTool(
         .describe("Optional raw path, e.g. /api/organizations"),
     },
   },
-  async ({ account, raw_path }) => {
-    try {
-      if (raw_path) {
-        const [acc] = resolveAccounts(account);
-        const data = await rawGet(acc, raw_path);
-        return ok("```json\n" + JSON.stringify(data, null, 2).slice(0, 4000) + "\n```");
-      }
-      const accounts = resolveAccounts(account);
-      const lines = [];
-      for (const acc of accounts) {
-        try {
-          const orgId = await getOrgId(acc);
-          const [sample] = await listConversations(acc, { limit: 1 });
-          lines.push(
-            `✓ ${acc}: org ${orgId}` +
-              (sample ? ` · latest "${sample.name}" (${sample.updated_at})` : " · no conversations")
-          );
-        } catch (e) {
-          lines.push(`✗ ${acc}: ${e.message.split("\n")[0]}`);
-        }
-      }
-      if (!keychainAvailable()) lines.push("(OS keychain unavailable — using the 600-mode file)");
-      return ok(lines.join("\n"));
-    } catch (e) {
-      return fail(e);
+  run(async ({ account, raw_path }) => {
+    if (raw_path) {
+      const data = await history.raw(account, raw_path);
+      return ok("```json\n" + JSON.stringify(data, null, 2).slice(0, 4000) + "\n```");
     }
-  }
+    const lines = (await history.health({ account })).map((h) =>
+      h.ok
+        ? `✓ ${h.name}: org ${h.org}` + (h.latest ? ` · latest "${h.latest}"` : " · no conversations")
+        : `✗ ${h.name}: ${h.error}`
+    );
+    if (!keychainAvailable()) lines.push("(OS keychain not in use — keys are in the 600-mode file)");
+    return ok(lines.join("\n"));
+  })
 );
 
 await server.connect(new StdioServerTransport());

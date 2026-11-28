@@ -7,10 +7,11 @@ import { join } from "node:path";
 process.env.CLAUDE_WEB_HISTORY_DIR = mkdtempSync(join(tmpdir(), "cwh-ui-"));
 delete process.env.CLAUDE_SESSION_KEY;
 const { KEYS } = await import("./fake-claude.js");
-const { writeKey } = await import("../credentials.js");
-const { createUi } = await import("../ui.js");
+const { writeKey } = await import("../src/core/credentials.js");
+const { createUi } = await import("../src/ui/server.js");
 for (const [n, k] of Object.entries(KEYS)) writeKey(n, k);
 
+const NEWKEY = "sk-ant-sid02-NEWKEYVALUE";
 const ui = createUi({ port: 0 });
 const base = await ui.listen();
 const port = new URL(base).port;
@@ -27,7 +28,7 @@ assert.equal(j.errors[0].account, "dead");
 assert.deepEqual(j.items.map((i) => i.uuid), ["w3"]);
 
 [st, j] = await getJson("api/conversations?limit=2");
-assert.equal(j.items.length, 4);                       // fake ignores limit: 3 work + 1 personal, dead account skipped
+assert.equal(j.items.length, 3);                       // 2 work + 1 personal; dead account skipped
 assert.equal(j.errors[0].account, "dead");
 
 [st, j] = await getJson("api/conversation?uuid=p1");
@@ -51,6 +52,42 @@ const code = await new Promise((resolve) => {
 assert.equal(code, 403);
 const html = await (await fetch(base)).text();
 assert.match(html, /<title>Claude History<\/title>/);
+
+// ---- account management over POST/DELETE ----
+const origin = `http://127.0.0.1:${port}`;
+const send = (method, path, body, headers = {}) =>
+  fetch(base + path, { method, headers: { "Content-Type": "application/json", Origin: origin, ...headers },
+                       body: body === undefined ? undefined : JSON.stringify(body) });
+
+// cross-site / missing Origin is refused, and nothing is stored
+assert.equal((await send("POST", "api/accounts", { name: "x", key: NEWKEY }, { Origin: "http://evil.example" })).status, 403);
+assert.equal((await fetch(base + "api/accounts", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 403);
+// wrong content type, bad name, reserved name, junk key
+assert.equal((await send("POST", "api/accounts", { name: "x", key: NEWKEY }, { "Content-Type": "text/plain" })).status, 415);
+assert.equal((await send("POST", "api/accounts", { name: "bad name!", key: NEWKEY })).status, 400);
+assert.equal((await send("POST", "api/accounts", { name: "env", key: NEWKEY })).status, 400);
+assert.equal((await send("POST", "api/accounts", { name: "x", key: "not-a-key" })).status, 400);
+assert.equal((await send("POST", "api/accounts", { name: "x", key: "k".repeat(9000) })).status, 413);
+
+// add: saved even though the fake rejects this key; result says so; key never echoed
+let res = await send("POST", "api/accounts", { name: "fresh", key: NEWKEY });
+j = await res.json();
+assert.equal(res.status, 200);
+assert.equal(j.health.ok, false);
+assert.equal(j.replaced, false);
+assert.ok(!JSON.stringify(j).includes("NEWKEYVALUE"));
+assert.ok((await getJson("api/accounts"))[1].some((a) => a.name === "fresh"));
+
+// replace with a working key: now healthy
+res = await send("POST", "api/accounts", { name: "fresh", key: KEYS.personal });
+j = await res.json();
+assert.equal(j.replaced, true);
+assert.equal(j.health.ok, true);
+
+// remove; env cannot be removed; unknown -> 404
+assert.equal((await send("DELETE", "api/accounts?name=fresh")).status, 200);
+assert.equal((await send("DELETE", "api/accounts?name=fresh")).status, 404);
+assert.equal((await send("DELETE", "api/accounts?name=env")).status, 400);
 
 ui.server.close();
 console.log("ui tests passed");
