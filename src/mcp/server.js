@@ -6,6 +6,7 @@ import { writeFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import * as history from "../core/history.js";
+import { uniquePath } from "../core/files.js";
 import { listAccounts, keychainAvailable, redact } from "../core/credentials.js";
 
 const server = new McpServer({
@@ -178,6 +179,57 @@ server.registerTool(
     return ok(
       `Saved "${convo.name}" (${convo.messages.length} messages, account ${convo.account}) to ${abs}`
     );
+  })
+);
+
+/* --------------------------------------------------------------- files ---- */
+const fmtSize = (n) => (typeof n === "number" ? (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`) : "");
+
+server.registerTool(
+  "list_web_files",
+  {
+    title: "List the files of a claude.ai conversation",
+    description:
+      "List the files in a conversation: what you uploaded and what Claude produced (docx, code, images...). " +
+      "Use save_web_file to download one.",
+    inputSchema: {
+      uuid: z.string().describe("Conversation uuid or a full claude.ai/chat/... link"),
+      account: accountArg,
+    },
+  },
+  run(async ({ uuid, account }) => {
+    const r = await history.files(uuid, { account });
+    if (r.files.length === 0) return ok(`No files in "${r.name}" (account ${r.account}).`);
+    const lines = r.files.map(
+      (f) =>
+        `- **${f.name || "(unnamed)"}** · ${[f.kind, fmtSize(f.size), f.origin].filter(Boolean).join(" · ")}` +
+        (f.downloadable ? `\n  id: \`${f.uuid}\`` : "\n  (no download id; exists only in the chat text)")
+    );
+    return ok(`${r.files.length} file(s) in "${r.name}" (account ${r.account}):\n\n${lines.join("\n")}`);
+  })
+);
+
+server.registerTool(
+  "save_web_file",
+  {
+    title: "Download a conversation's file to disk",
+    description:
+      "Download one file from a claude.ai conversation (an upload, or something Claude produced) and save it " +
+      "under `dir`. `file` is its id from list_web_files, or part of its name. Never overwrites: a number is added.",
+    inputSchema: {
+      uuid: z.string().describe("Conversation uuid or a full claude.ai/chat/... link"),
+      file: z.string().describe("File id or (part of) its name"),
+      dir: z.string().default("./claude-files").describe("Folder to save into"),
+      account: accountArg,
+    },
+  },
+  run(async ({ uuid, file, dir, account }) => {
+    const f = await history.getFile(uuid, file, { account });
+    const folder = resolve(process.cwd(), dir);
+    await mkdir(folder, { recursive: true });
+    const target = uniquePath(folder, f.name);
+    await writeFile(target, f.data);
+    return ok(`Saved ${f.data.length} bytes to ${target}\n(account ${f.account}, via ${f.via}, ${f.contentType})`);
   })
 );
 

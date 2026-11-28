@@ -58,6 +58,10 @@
   .raw { background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
          font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow: auto; max-height: 50vh; direction: ltr; text-align: left; margin: 0 0 16px; }
   .actions { flex-wrap: wrap; }
+  .files { margin: 0 0 16px; }
+  .frow { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .frow .msg-bad { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+  .frow .fname { font-weight: 600; flex: 1 1 200px; overflow-wrap: anywhere; }
   .msg { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px;
          background: var(--assistant); max-width: 80ch; }
   .msg.human { background: var(--human); }
@@ -230,6 +234,42 @@ async function run(append = false) {
   }
 }
 
+const sizeText = (n) => (typeof n !== "number" ? "" : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+// Files of the open conversation: uploads and what Claude produced, each with a download button.
+async function loadFiles(convo, box) {
+  try {
+    const r = await get("api/files", { uuid: convo.uuid, account: convo.account });
+    if (!r.files.length) return;
+    box.hidden = false;
+    box.replaceChildren(el("div", { className: "who", textContent: `Files (${r.files.length})` }));
+    for (const f of r.files) {
+      const msg = el("span", { className: "note" });
+      const row = el("div", { className: "frow" },
+        el("span", { className: "fname", textContent: f.name || "(unnamed)", dir: "auto" }),
+        el("span", { className: "note", textContent: [f.kind, sizeText(f.size), f.origin].filter(Boolean).join(" · ") }));
+      if (f.downloadable) {
+        const b = el("button", { className: "small", type: "button", textContent: "Download" });
+        b.onclick = async () => {
+          b.disabled = true; msg.textContent = ""; msg.className = "note";
+          try {
+            const u = new URL("api/file", location.href);
+            u.searchParams.set("uuid", convo.uuid); u.searchParams.set("account", convo.account); u.searchParams.set("file", f.uuid);
+            const resp = await fetch(u);
+            if (!resp.ok) throw new Error((await resp.json()).error || resp.statusText);
+            const a = el("a", { href: URL.createObjectURL(await resp.blob()), download: f.name || "file" });
+            a.click(); URL.revokeObjectURL(a.href);
+          } catch (e) { msg.className = "note msg-bad"; msg.textContent = String(e.message).replace(/\s*Run `[^`]*` with a fresh key\./, ""); }
+          finally { b.disabled = false; }
+        };
+        row.append(b);
+      } else row.append(el("span", { className: "note", textContent: "only in the chat text" }));
+      row.append(msg);
+      box.append(row);
+    }
+  } catch { /* files are optional: the transcript still works without them */ }
+}
+
 async function open(it) {
   state.active = it.uuid;
   document.querySelectorAll(".item").forEach((n) => n.setAttribute("aria-current", String(n.dataset.uuid === it.uuid)));
@@ -260,7 +300,9 @@ async function open(it) {
     };
     const rawCopy = el("button", { type: "button", textContent: "Copy structure" });
     rawCopy.onclick = async () => { if (!rawBox.hidden) { await navigator.clipboard.writeText(rawBox.textContent); rawCopy.textContent = "Copied"; setTimeout(() => (rawCopy.textContent = "Copy structure"), 1500); } };
-    nodes.push(el("div", { className: "actions" }, copy, dl, raw, rawCopy), rawBox);
+    const filesBox = el("div", { className: "files", hidden: true });
+    nodes.push(el("div", { className: "actions" }, copy, dl, raw, rawCopy), rawBox, filesBox);
+    loadFiles(convo, filesBox);
     for (const m of convo.messages) {
       const human = m.sender === "Human";
       nodes.push(el("div", { className: "msg " + (human ? "human" : "assistant") },

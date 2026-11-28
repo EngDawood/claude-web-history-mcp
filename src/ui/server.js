@@ -46,6 +46,30 @@ const clampInt = (v, def, min, max) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
 };
 
+// Active content must never run from this origin: force a download and a sandbox.
+const RISKY_TYPE = /^(text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml)/i;
+
+async function sendFile(res, q) {
+  const ref = q.get("uuid") || "";
+  try {
+    history.parseConversationId(ref);
+  } catch (e) {
+    throw bad(e.message);
+  }
+  const file = q.get("file") || "";
+  if (!file) throw bad("Missing file");
+  const f = await history.getFile(ref, file, { account: q.get("account") || undefined });
+  res.writeHead(200, {
+    "Content-Type": RISKY_TYPE.test(f.contentType) ? "application/octet-stream" : f.contentType,
+    "Content-Length": f.data.length,
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+    "Cache-Control": "no-store",
+  });
+  res.end(f.data);
+}
+
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
 
 /** Read a small JSON body (accounts only; a key is ~150 bytes). */
@@ -129,16 +153,16 @@ async function route(method, path, q, req) {
     });
   }
 
-  if (path === "/api/conversation" || path === "/api/inspect") {
+  if (path === "/api/conversation" || path === "/api/inspect" || path === "/api/files") {
     const ref = q.get("uuid") || "";
     try {
       history.parseConversationId(ref);
     } catch (e) {
       throw bad(e.message);
     }
-    return path === "/api/inspect"
-      ? history.inspect(ref, { account })
-      : history.read(ref, { account });
+    if (path === "/api/inspect") return history.inspect(ref, { account });
+    if (path === "/api/files") return history.files(ref, { account });
+    return history.read(ref, { account });
   }
 
   throw bad("Not found", 404);
@@ -165,6 +189,8 @@ export function createUi({ port = 4777, token = randomBytes(16).toString("hex") 
         return send(res, 404, { error: "not found" });
       }
       const sub = url.pathname.slice(prefix.length) || "/";
+
+      if (sub === "/api/file") return await sendFile(res, url.searchParams);
 
       if (sub === "/") {
         const html = await readFile(join(HERE, "index.html"), "utf8");

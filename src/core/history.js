@@ -7,6 +7,8 @@
  *   search(...)  -> { items, scanned, errors } title search across accounts
  *   read(...)    -> { convo, markdown }        one full conversation (id or chat link)
  *   inspect(...) -> { account, shape }         payload field names/types, no text
+ *   files(...)   -> { files }                  uploads and files Claude produced
+ *   getFile(...) -> { name, contentType, data } one file's bytes
  *   health(...)  -> [{ name, source, ok, org, latest, error }]
  *   raw(...)     -> parsed JSON                debugging passthrough
  *
@@ -17,10 +19,12 @@
 
 import { listAccounts } from "./credentials.js";
 import { describeShape } from "./shape.js";
+import { collectFiles, downloadCandidates, safeName } from "./files.js";
 import {
   listConversations,
   getConversation,
   getConversationRaw,
+  getBinary,
   getOrgId,
   toMarkdown,
   rawGet,
@@ -118,14 +122,20 @@ async function fromOwner(ref, account, fn) {
   const id = parseConversationId(ref);
   const accounts = resolveAccounts(account);
   const problems = [];
+  let real = null; // a failure that is not "this account doesn't have it" and not a dead key
   for (const acc of accounts) {
     try {
       return await fn(acc, id);
     } catch (e) {
+      if (accounts.length === 1) throw e;
       const notMine = e instanceof HttpError && (e.status === 404 || e.status === 400);
-      if (accounts.length === 1 || !notMine) problems.push(e.message);
+      if (!notMine) {
+        problems.push(e.message);
+        if (!(e instanceof SessionExpiredError)) real ??= e;
+      }
     }
   }
+  if (real) throw real;
   throw new Error(
     `Conversation ${id} not found in ${accounts.join(", ")}.` +
       (problems.length ? `\n${problems.join("\n")}` : "")
@@ -149,6 +159,44 @@ export async function inspect(ref, { account } = {}) {
     account: acc,
     shape: describeShape(await getConversationRaw(acc, id)),
   }));
+}
+
+/** Every file in a conversation (uploads and what Claude produced). */
+export async function files(ref, { account } = {}) {
+  return fromOwner(ref, account, async (acc, id) => {
+    const data = await getConversationRaw(acc, id);
+    return { account: acc, conversation: id, name: data.name || "", files: collectFiles(data) };
+  });
+}
+
+/**
+ * Download one file of a conversation. `file` is a file uuid, or a (part of a) name.
+ * Tries claude.ai's content endpoint first, then the rendered variants; reports which worked.
+ */
+export async function getFile(ref, file, { account } = {}) {
+  return fromOwner(ref, account, async (acc, id) => {
+    const list = collectFiles(await getConversationRaw(acc, id));
+    const q = String(file || "").toLowerCase();
+    const hit =
+      list.find((f) => f.uuid && f.uuid.toLowerCase() === q) ||
+      list.find((f) => f.names.some((n) => n.toLowerCase() === q)) ||
+      list.find((f) => f.names.some((n) => n.toLowerCase().includes(q)));
+    if (!hit) throw new Error(`No file matching "${file}" in this conversation (${list.length} file(s)).`);
+    if (!hit.downloadable) throw new Error(`"${hit.name}" has no downloadable file id (it only exists inside the chat text).`);
+
+    const org = await getOrgId(acc);
+    const tried = [];
+    for (const path of downloadCandidates(hit, org)) {
+      try {
+        const { data, contentType } = await getBinary(acc, path);
+        return { account: acc, name: safeName(hit.name), contentType, data, via: path.replace(/[0-9a-f-]{36}/gi, "{uuid}") };
+      } catch (e) {
+        if (e instanceof SessionExpiredError) throw e;
+        tried.push(`${path.replace(/[0-9a-f-]{36}/gi, "{uuid}")}: ${firstLine(e)}`);
+      }
+    }
+    throw new Error(`Could not download "${hit.name}". Tried:\n${tried.join("\n")}`);
+  });
 }
 
 /** Is each account's key alive? One cheap probe per account. */
