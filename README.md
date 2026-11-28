@@ -49,6 +49,19 @@ Keys expire (e.g. after you log out of that account). Re-run `node setup.js add 
 node setup.js register    # prints the exact `claude mcp add ...` command
 ```
 
+## Web UI (local)
+
+```bash
+npm run ui          # or: node ui.js --port 4777
+```
+
+Prints a local URL like `http://127.0.0.1:4777/<random-token>/`. Open it in any browser on the same
+machine. Search titles across all accounts at once, filter by account (a dot shows whether each key
+still works), open a chat to read it in full, copy it as markdown or download it.
+
+It binds to `127.0.0.1` only, the URL contains a per-launch random token, and requests with a
+non-loopback `Host` header are rejected. Keys never reach the page.
+
 ## Tools
 
 | Tool | What it does |

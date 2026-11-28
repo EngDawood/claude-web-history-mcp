@@ -14,7 +14,8 @@
     "setup": "node setup.js",
     "check": "node setup.js check",
     "start": "node index.js",
-    "test": "node test/mock.test.js"
+    "test": "node test/mock.test.js && node test/ui.test.js",
+    "ui": "node ui.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
