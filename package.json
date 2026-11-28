@@ -3,19 +3,19 @@
   "version": "0.2.0",
   "description": "Read-only MCP server exposing claude.ai web conversation history (multiple accounts) to Claude Code",
   "type": "module",
-  "main": "index.js",
+  "main": "src/mcp/server.js",
   "bin": {
-    "claude-web-history-mcp": "index.js"
+    "claude-web-history-mcp": "src/mcp/server.js"
   },
   "engines": {
     "node": ">=18"
   },
   "scripts": {
-    "setup": "node setup.js",
-    "check": "node setup.js check",
-    "start": "node index.js",
-    "test": "node test/mock.test.js && node test/ui.test.js",
-    "ui": "node ui.js"
+    "setup": "node src/cli/setup.js",
+    "check": "node src/cli/setup.js check",
+    "start": "node src/mcp/server.js",
+    "ui": "node src/ui/server.js",
+    "test": "node test/history.test.js && node test/ui.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

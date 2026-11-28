@@ -60,6 +60,25 @@
   .msg.human { background: var(--human); }
   .who { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
   .body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .head h1 { margin: 0; }
+  .small { padding: 4px 9px; font-size: 13px; }
+  .manage { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);
+            max-height: 52vh; overflow-y: auto; }
+  .manage .acc { justify-content: space-between; padding: 4px 0; font-size: 14px; flex-wrap: wrap; }
+  .manage .acc .row { flex-wrap: nowrap; }
+  .manage .acc button { white-space: nowrap; }
+  .manage .why { flex-basis: 100%; font-size: 12.5px; color: var(--bad); margin: -2px 0 4px 16px; }
+  .dot { flex: none; }
+  .manage .acc .row { gap: 6px; }
+  .manage form { display: grid; gap: 6px; margin-top: 10px; }
+  input[type=text], input[type=password] { padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px;
+         background: var(--bg); color: var(--text); font: inherit; min-width: 0; }
+  input[type=text]:focus-visible, input[type=password]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .msg-ok { color: var(--ok); } .msg-bad { color: var(--bad); }
+  details { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  details ol { margin: 6px 0 0; padding-inline-start: 20px; }
   @media (max-width: 760px) {
     .app { grid-template-columns: 1fr; grid-template-rows: 46vh 1fr; height: 100vh; }
     .side { border-inline-end: 0; border-bottom: 1px solid var(--line); }
@@ -70,12 +89,35 @@
 <div class="app">
   <aside class="side">
     <div class="top">
-      <h1>Claude history</h1>
+      <div class="head">
+        <h1>Claude history</h1>
+        <button class="small" type="button" id="manageBtn" aria-expanded="false" aria-controls="manage">Manage accounts</button>
+      </div>
       <form id="f" role="search">
         <input id="q" type="search" placeholder="Search titles in all accounts…" autocomplete="off" aria-label="Search titles">
         <button class="primary" type="submit">Search</button>
       </form>
       <div class="accounts" id="accounts" role="group" aria-label="Accounts"></div>
+      <section class="manage" id="manage" hidden aria-label="Manage accounts">
+        <div id="manageList"></div>
+        <form id="addForm" autocomplete="off">
+          <input id="accName" type="text" placeholder="Account name (work, personal…)" maxlength="32"
+                 pattern="[A-Za-z0-9_\-]{1,32}" required aria-label="Account name" autocapitalize="off">
+          <input id="accKey" type="password" placeholder="sessionKey (sk-ant-sid…)" autocomplete="new-password"
+                 spellcheck="false" required aria-label="Session key">
+          <button class="primary" type="submit" id="accSave">Add account</button>
+        </form>
+        <div class="note" id="accMsg" role="status"></div>
+        <details>
+          <summary>How do I get this key?</summary>
+          <ol>
+            <li>In the Chrome profile logged in to that account, open claude.ai.</li>
+            <li>Press F12, then Application, then Cookies, then <code>https://claude.ai</code>.</li>
+            <li>Copy the Value of the <code>sessionKey</code> row and paste it above.</li>
+          </ol>
+          <p>It stays on this computer and is sent only to claude.ai. Re-add the same name to replace an expired key.</p>
+        </details>
+      </section>
     </div>
     <div class="note" id="note"></div>
     <div id="errors" hidden></div>
@@ -90,20 +132,27 @@
 const $ = (id) => document.getElementById(id);
 const state = { accounts: [], statuses: {}, account: "", mode: "recent", q: "", items: [], offset: 0, active: "" };
 
-async function get(path, params = {}) {
+async function call(method, path, params = {}, body) {
   const u = new URL(path.replace(/^\//, ""), location.href);
   for (const [k, v] of Object.entries(params)) if (v !== "" && v != null) u.searchParams.set(k, v);
-  const r = await fetch(u);
+  const r = await fetch(u, {
+    method,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
+const get = (path, params) => call("GET", path, params);
 
 const el = (tag, props = {}, ...kids) => {
   const n = Object.assign(document.createElement(tag), props);
   for (const k of kids) n.append(k);
   return n;
 };
+// The server's messages point at the terminal; in the UI the Replace button does that job.
+const clean = (m) => String(m).split("\n")[0].replace(/\s*Run `[^`]*` with a fresh key\./, "");
 const fmt = (s) => (s ? new Date(s).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "");
 
 function renderAccounts() {
@@ -125,7 +174,7 @@ function renderErrors(errors = []) {
   const box = $("errors");
   box.hidden = errors.length === 0;
   box.className = "errors";
-  box.replaceChildren(...errors.map((e) => el("div", { textContent: `${e.account}: ${e.message.split("\n")[0]}` })));
+  box.replaceChildren(...errors.map((e) => el("div", { textContent: `${e.account}: ${clean(e.message)}` })));
 }
 
 function renderList(append = false) {
@@ -210,20 +259,85 @@ async function open(it) {
   }
 }
 
+async function refreshAccounts() {
+  state.accounts = await get("api/accounts");
+  if (state.account && !state.accounts.some((a) => a.name === state.account)) state.account = "";
+  renderAccounts(); renderManage();
+  const sts = await get("api/status");
+  state.statuses = Object.fromEntries(sts.map((s) => [s.name, s]));
+  renderAccounts(); renderManage();
+}
+
+function renderManage() {
+  const box = $("manageList");
+  box.replaceChildren();
+  if (state.accounts.length === 0) box.append(el("div", { className: "note", textContent: "No accounts yet. Add one below." }));
+  for (const a of state.accounts) {
+    const st = state.statuses[a.name];
+    const row = el("div", { className: "row acc" });
+    row.append(el("span", { className: "row" }, el("span", { className: "dot " + (st ? (st.ok ? "ok" : "bad") : "") }),
+      el("strong", { textContent: a.name })));
+    if (a.name === "env") {
+      row.append(el("span", { className: "note", textContent: "from CLAUDE_SESSION_KEY" }));
+    } else {
+      const rep = el("button", { className: "small", type: "button", textContent: "Replace key" });
+      rep.onclick = () => { $("accName").value = a.name; $("accKey").focus(); $("accSave").textContent = "Replace key"; };
+      const rm = el("button", { className: "small", type: "button", textContent: "Remove" });
+      rm.onclick = async () => {
+        if (!confirm(`Remove account "${a.name}"? Its key is deleted from this computer.`)) return;
+        try { await call("DELETE", "api/accounts", { name: a.name }); setMsg(`Removed ${a.name}.`, true); await refreshAccounts(); run(); }
+        catch (e) { setMsg(e.message, false); }
+      };
+      row.append(el("span", { className: "row" }, rep, rm));
+    }
+    if (st && !st.ok) row.append(el("div", { className: "why", textContent: clean(st.error) }));
+    box.append(row);
+  }
+}
+
+function setMsg(text, good) { const m = $("accMsg"); m.textContent = text; m.className = "note " + (good ? "msg-ok" : "msg-bad"); }
+
+$("manageBtn").onclick = () => {
+  const open = $("manage").hidden;
+  $("manage").hidden = !open;
+  $("manageBtn").setAttribute("aria-expanded", String(open));
+  if (open) $("accName").focus();
+};
+
+$("accName").addEventListener("input", () => {
+  $("accSave").textContent = state.accounts.some((a) => a.name === $("accName").value.trim()) ? "Replace key" : "Add account";
+});
+
+$("addForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $("accName").value.trim(), key = $("accKey").value;
+  const btn = $("accSave"); btn.disabled = true; setMsg("Saving and checking…", true);
+  try {
+    const r = await call("POST", "api/accounts", {}, { name, key });
+    $("accKey").value = "";                       // never keep the key in the page
+    $("accName").value = ""; btn.textContent = "Add account";
+    setMsg(r.health.ok ? `${r.replaced ? "Replaced" : "Added"} ${name}. Key works.`
+                       : `Saved ${name}, but the check failed: ${clean(r.health.error)}`, r.health.ok);
+    await refreshAccounts(); run();
+  } catch (err) {
+    $("accKey").value = "";
+    setMsg(err.message, false);
+  } finally { btn.disabled = false; }
+};
+
 $("f").onsubmit = (e) => { e.preventDefault(); state.q = $("q").value.trim(); run(); };
 $("q").addEventListener("input", () => { if (!$("q").value.trim() && state.q) { state.q = ""; run(); } });
 
 (async () => {
   state.accounts = await get("api/accounts");
-  renderAccounts();
+  renderAccounts(); renderManage();
   if (state.accounts.length === 0) {
-    $("note").textContent = "No accounts yet. In a terminal run: node setup.js add <name>";
+    $("note").textContent = "No accounts yet. Add one to start.";
+    $("manageBtn").click();
     return;
   }
   run();
-  const sts = await get("api/status");
-  state.statuses = Object.fromEntries(sts.map((s) => [s.name, s]));
-  renderAccounts();
+  await refreshAccounts();
 })();
 </script>
 </body>

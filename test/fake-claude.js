@@ -23,7 +23,12 @@ globalThis.fetch = async (url, init = {}) => {
   if (p === "/api/organizations") return json([{ uuid: d.org, capabilities: ["chat"] }]);
   const m = /chat_conversations(?:\/(.+))?$/.exec(p);
   if (m && p.includes(d.org)) {
-    if (!m[1]) return json(d.chats);
+    if (!m[1]) {
+      const u = new URL(url);
+      const limit = Number(u.searchParams.get("limit") ?? 1000);
+      const offset = Number(u.searchParams.get("offset") ?? 0);
+      return json(d.chats.slice(offset, offset + limit));
+    }
     const c = d.chats.find((x) => x.uuid === m[1]);
     if (!c) return json({}, 404);
     return json({ ...c, chat_messages: [{ sender: "human", text: "hi " + c.name }, { sender: "assistant", text: "Sure — here is a reply about " + c.name + ".\n\nSecond paragraph." }] });

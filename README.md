@@ -13,8 +13,8 @@ Derived from [DestinyJazz/claude-web-history-mcp](https://github.com/DestinyJazz
   inference quota, but that is not an exemption; the risk is on your accounts. The official
   export (Settings) is the zero-risk alternative.
 - A `sessionKey` equals your login. **Never paste it into a chat.** It is only typed into the
-  hidden prompt of `setup.js`, and only ever sent to `claude.ai`.
-- Cloudflare in front of claude.ai may reject script requests (HTTP 403). Run `node setup.js check`
+  hidden prompt of `setup` (or the UI's password field), and only ever sent to `claude.ai`.
+- Cloudflare in front of claude.ai may reject script requests (HTTP 403). Run `npm run setup -- check`
   first to find out.
 - Search covers conversation **titles** only (no full-text yet).
 
@@ -31,36 +31,42 @@ Do this once per account. In the Chrome profile logged in to it: DevTools (F12) 
 Cookies → `https://claude.ai` → copy the value of `sessionKey`.
 
 ```bash
-node setup.js add work
-node setup.js add personal
-node setup.js list
-node setup.js check
+npm run setup -- add work
+npm run setup -- add personal
+npm run setup -- list
+npm run setup -- check
 ```
 
 Keys are stored in the OS keychain on macOS/Windows. On Linux the native keyring did not persist
 across processes in testing, so keys go to `~/.claude-web-history/accounts.json` (mode 600).
 Override with `CLAUDE_WEB_STORE=keychain|file`, and the folder with `CLAUDE_WEB_HISTORY_DIR`.
 
-Keys expire (e.g. after you log out of that account). Re-run `node setup.js add <name>`.
+Keys expire (e.g. after you log out of that account). Re-run `npm run setup -- add <name>`.
 
 ## Register with Claude Code
 
 ```bash
-node setup.js register    # prints the exact `claude mcp add ...` command
+npm run setup -- register    # prints the exact `claude mcp add ...` command
 ```
 
 ## Web UI (local)
 
 ```bash
-npm run ui          # or: node ui.js --port 4777
+npm run ui          # or: node src/ui/server.js --port 4777
 ```
 
 Prints a local URL like `http://127.0.0.1:4777/<random-token>/`. Open it in any browser on the same
 machine. Search titles across all accounts at once, filter by account (a dot shows whether each key
 still works), open a chat to read it in full, copy it as markdown or download it.
 
+**Manage accounts** (button, top left): add an account, replace an expired key (re-add the same name),
+or remove one. The key is typed into a password field and sent once to the local server, which stores
+it and checks it against claude.ai. It is never sent back to the page. The account is saved even if
+the check fails, and the result tells you which. The `env` account (from `CLAUDE_SESSION_KEY`) is read-only.
+
 It binds to `127.0.0.1` only, the URL contains a per-launch random token, and requests with a
-non-loopback `Host` header are rejected. Keys never reach the page.
+non-loopback `Host` header are rejected. Adding or removing an account also requires a same-origin
+`Origin` header and a JSON body of at most 8 KB.
 
 ## Tools
 
@@ -74,6 +80,17 @@ non-loopback `Host` header are rejected. Keys never reach the page.
 | `debug_connection` | Per-account key check, optional raw path |
 
 One expired account never hides results from the others; the failure is listed alongside.
+
+## Layout
+
+```
+src/core/history.js      list · search · read · health · raw   (the one module adapters call)
+src/core/claude-web.js   HTTP client for claude.ai's endpoints, markdown rendering
+src/core/credentials.js  account names + key storage
+src/mcp/server.js        MCP adapter (stdio)
+src/ui/server.js, index.html   web adapter + page
+src/cli/setup.js         terminal adapter (add / list / check / remove / register)
+```
 
 ## Test
 

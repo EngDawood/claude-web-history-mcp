@@ -2,11 +2,11 @@
 /**
  * Manage claude.ai accounts for the MCP server.
  *
- *   node setup.js add <name>      store a sessionKey for an account (hidden prompt)
- *   node setup.js list            show configured accounts
- *   node setup.js check [name]    verify keys against claude.ai
- *   node setup.js remove <name>   delete an account's key
- *   node setup.js register        print the `claude mcp add` command
+ *   npm run setup -- add <name>      store a sessionKey for an account (hidden prompt)
+ *   npm run setup -- list            show configured accounts
+ *   npm run setup -- check [name]    verify keys against claude.ai
+ *   npm run setup -- remove <name>   delete an account's key
+ *   npm run setup -- register        print the `claude mcp add` command
  */
 
 import { createInterface } from "node:readline";
@@ -24,10 +24,10 @@ import {
   keychainAvailable,
   keychainUnavailableReason,
   CONFIG_DIR,
-} from "./credentials.js";
+} from "../core/credentials.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ENTRY = join(HERE, "index.js");
+const ENTRY = join(HERE, "..", "mcp", "server.js");
 
 const c = {
   dim: (s) => `\x1b[2m${s}\x1b[0m`,
@@ -92,20 +92,16 @@ function registrationCommand() {
 }
 
 async function verify(names) {
-  const { getOrgId, listConversations } = await import("./claude-web.js");
+  const { health } = await import("../core/history.js");
   let allOk = true;
   for (const name of names) {
     process.stdout.write(`  ${name}: `);
-    try {
-      const orgId = await getOrgId(name);
-      const [sample] = await listConversations(name, { limit: 1 });
-      console.log(
-        c.green("OK") +
-          c.dim(` org ${orgId}` + (sample ? ` · latest "${sample.name}"` : " · no chats"))
-      );
-    } catch (e) {
+    const [h] = await health({ account: name });
+    if (h.ok) {
+      console.log(c.green("OK") + c.dim(` org ${h.org}` + (h.latest ? ` · latest "${h.latest}"` : " · no chats")));
+    } else {
       allOk = false;
-      console.log(c.red("FAILED ") + c.dim(e.message.split("\n")[0]));
+      console.log(c.red("FAILED ") + c.dim(h.error));
     }
   }
   return allOk;
@@ -154,7 +150,7 @@ async function cmdAdd(name) {
   const ok = await verify([name]);
   if (!ok) {
     console.log(
-      c.yellow(`\nVerification failed — the key may be wrong or expired. Re-run: node setup.js add ${name}`)
+      c.yellow(`\nVerification failed — the key may be wrong or expired. Re-run: npm run setup -- add ${name}`)
     );
   }
 }
@@ -173,7 +169,7 @@ async function main() {
     case "list": {
       const accounts = listAccounts();
       if (accounts.length === 0) {
-        console.log(c.yellow("No accounts yet. Run: node setup.js add <name>"));
+        console.log(c.yellow("No accounts yet. Run: npm run setup -- add <name>"));
       } else {
         for (const a of accounts) console.log(`  ${c.bold(a.name)}  ${c.dim(`(key in ${a.source})`)}`);
       }
@@ -190,14 +186,14 @@ async function main() {
       break;
     }
     case "remove":
-      if (!arg) throw new Error("Usage: node setup.js remove <name>");
+      if (!arg) throw new Error("Usage: npm run setup -- remove <name>");
       console.log(deleteKey(arg) ? c.green(`Removed "${arg}".`) : c.yellow(`No account "${arg}".`));
       break;
     case "register":
       console.log(`\n  ${c.bold(registrationCommand())}\n`);
       break;
     default:
-      console.log("Usage: node setup.js <add [name] | list | check [name] | remove <name> | register>");
+      console.log("Usage: npm run setup -- <add [name] | list | check [name] | remove <name> | register>");
       process.exitCode = 1;
   }
 }
