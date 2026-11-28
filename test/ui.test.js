@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 process.env.CLAUDE_WEB_HISTORY_DIR = mkdtempSync(join(tmpdir(), "cwh-ui-"));
 delete process.env.CLAUDE_SESSION_KEY;
-const { KEYS } = await import("./fake-claude.js");
+const { KEYS, FILE, BYTES } = await import("./fake-claude.js");
 const { writeKey } = await import("../src/core/credentials.js");
 const { createUi } = await import("../src/ui/server.js");
 for (const [n, k] of Object.entries(KEYS)) writeKey(n, k);
@@ -62,6 +62,29 @@ const code = await new Promise((resolve) => {
 assert.equal(code, 403);
 const html = await (await fetch(base)).text();
 assert.match(html, /<title>Claude History<\/title>/);
+
+// ---- files: list and download ----
+[st, j] = await getJson("api/files?uuid=w1&account=work");
+assert.equal(st, 200);
+assert.ok(j.files.some((f) => f.uuid === FILE.out && f.downloadable));
+
+let r = await fetch(base + `api/file?uuid=w1&account=work&file=${FILE.doc}`);
+assert.equal(r.status, 200);
+assert.equal(await r.text(), BYTES.doc);
+assert.match(r.headers.get("content-disposition"), /^attachment; filename\*=UTF-8''student-portfolio\.doc$/);
+
+// active content is neutralised: forced download, no html type, sandboxed
+r = await fetch(base + `api/file?uuid=w1&account=work&file=${FILE.html}`);
+assert.equal(r.status, 200);
+assert.equal(r.headers.get("content-type"), "application/octet-stream");
+assert.equal(r.headers.get("content-security-policy"), "sandbox");
+assert.match(r.headers.get("content-disposition"), /^attachment/);
+
+r = await fetch(base + `api/file?uuid=w1&account=work&file=${FILE.gone}`);
+assert.ok(!r.ok);
+assert.match((await r.json()).error, /Could not download/);
+assert.equal((await fetch(base + "api/file?uuid=w1&account=work")).status, 400);          // no file given
+assert.equal((await fetch(base + "api/file?uuid=..%2Fx&file=" + FILE.doc)).status, 400);   // bad conversation ref
 
 // ---- account management over POST/DELETE ----
 const origin = `http://127.0.0.1:${port}`;

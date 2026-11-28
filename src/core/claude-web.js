@@ -8,7 +8,7 @@
 
 import { createHash } from "node:crypto";
 import { readKey, redact } from "./credentials.js";
-import { renderBlocks, describeFiles, DEFAULT_TOOL_CHARS } from "./render.js";
+import { renderBlocks, renderAttachmentText, describeFiles, DEFAULT_TOOL_CHARS } from "./render.js";
 
 const BASE = process.env.CLAUDE_WEB_BASE || "https://claude.ai";
 
@@ -53,18 +53,18 @@ function requireKey(account) {
   return found.key;
 }
 
-async function api(account, path) {
+/** One GET to claude.ai with this account's key. The only place credentials leave the process. */
+async function rawFetch(account, path, accept) {
   const url = new URL(`${BASE}${path}`);
   if (!ALLOWED_HOSTS.has(url.hostname)) {
     throw new Error(
       `Refusing to send credentials to ${url.hostname}. Only claude.ai is allowed.`
     );
   }
-
-  const res = await fetch(url, {
+  return fetch(url, {
     headers: {
       Cookie: `sessionKey=${requireKey(account)}`,
-      Accept: "application/json",
+      Accept: accept,
       "Content-Type": "application/json",
       "User-Agent":
         process.env.CLAUDE_WEB_UA ||
@@ -75,8 +75,10 @@ async function api(account, path) {
     },
     redirect: "manual",
   });
+}
 
-  const body = redact(await res.text());
+/** Throw the right error for a failed response (`bodySnippet` is already redacted). */
+function failFor(res, account, path, bodySnippet) {
   const fix = `Run \`npm run setup -- add ${account}\` with a fresh key.`;
 
   if (res.status >= 300 && res.status < 400) {
@@ -85,7 +87,6 @@ async function api(account, path) {
       account
     );
   }
-
   if (res.status === 401 || res.status === 403) {
     throw new SessionExpiredError(
       `[${account}] claude.ai rejected the session key (HTTP ${res.status}). ` +
@@ -93,7 +94,6 @@ async function api(account, path) {
       account
     );
   }
-
   if (!res.ok) {
     let hint = "";
     if (res.status === 404) {
@@ -104,20 +104,56 @@ async function api(account, path) {
       hint = "\nRate limited — wait a bit before retrying.";
     }
     throw new HttpError(
-      `[${account}] claude.ai returned ${res.status} for ${path}${hint}\n${body.slice(0, 400)}`,
+      `[${account}] claude.ai returned ${res.status} for ${path}${hint}\n${bodySnippet.slice(0, 400)}`,
       res.status
     );
   }
+}
+
+async function api(account, path) {
+  const res = await rawFetch(account, path, "application/json");
+  const body = redact(await res.text());
+  failFor(res, account, path, body);
 
   try {
     return JSON.parse(body);
   } catch {
     throw new SessionExpiredError(
       `[${account}] Expected JSON but got something else — almost always an HTML ` +
-        `login page, meaning the session is invalid. ${fix}`,
+        `login page, meaning the session is invalid. Run \`npm run setup -- add ${account}\` with a fresh key.`,
       account
     );
   }
+}
+
+/** Only these claude.ai file URLs may be fetched as binary (no traversal, no other endpoints). */
+const FILE_PATH =
+  /^\/api\/(?:organizations\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[a-z_]{1,24}$/i;
+export const isFilePath = (p) => FILE_PATH.test(String(p));
+
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+
+/** Download one file (bytes) from a validated claude.ai file path. */
+export async function getBinary(account, path, { maxBytes = MAX_FILE_BYTES } = {}) {
+  if (!isFilePath(path)) throw new Error(`Refusing to fetch a non-file path: ${String(path).slice(0, 80)}`);
+  const res = await rawFetch(account, path, "*/*");
+  if (!res.ok || (res.status >= 300 && res.status < 400)) {
+    failFor(res, account, path, redact((await res.text()).slice(0, 400)));
+  }
+  const declared = Number(res.headers.get("content-length") || 0);
+  if (declared > maxBytes) throw new Error(`File is ${declared} bytes; the limit is ${maxBytes}.`);
+
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > maxBytes) throw new Error(`File is larger than the ${maxBytes}-byte limit.`);
+    chunks.push(chunk);
+  }
+  return {
+    data: Buffer.concat(chunks),
+    contentType: res.headers.get("content-type") || "application/octet-stream",
+  };
 }
 
 // Keyed by account + a fingerprint of its key, so replacing a key never serves a stale org.
@@ -170,8 +206,12 @@ export async function getConversation(account, uuid, { toolChars = DEFAULT_TOOL_
 
   const messages = (data.chat_messages || []).map((m) => ({
     sender: m.sender === "human" ? "Human" : "Assistant",
-    // content[] blocks (text, thinking summaries, tool calls and results); older payloads use .text
-    text: renderBlocks(m.content, { toolChars }) || m.text || "",
+    // attached documents' extracted text, then content[] blocks (text, thinking summaries,
+    // tool calls and results); older payloads use .text
+    text:
+      [renderAttachmentText(m.attachments, { toolChars }), renderBlocks(m.content, { toolChars }) || m.text || ""]
+        .filter(Boolean)
+        .join("\n\n"),
     created_at: m.created_at,
     attachments: describeFiles(m.files, m.attachments),
   }));
