@@ -65,7 +65,10 @@ assert.match(dump, /tool_use/);
 assert.match(dump, /"name":"\\"Bash\\"\|\\"artifacts\\""/);   // tool names shown on tool_use blocks
 assert.match(dump, /summaries/);                              // thinking summaries exist
 assert.match(dump, /file_kind/);                              // message.files[] fields are visible
-assert.match(dump, /_map_with_keys":40/);                     // big maps are counted, not listed
+assert.match(dump, /_map_with_keys":40/);
+assert.ok(dump.includes("/api/{uuid}/files/{uuid}/preview?v={…}"), "URL fields show their pattern");
+assert.ok(dump.includes("/mnt/user-data/outputs/{name}.docx"), "file paths show directory + extension only");
+assert.ok(!dump.includes("تقرير") && !dump.includes("6c456814"), "ids and file names stay masked");                     // big maps are counted, not listed
 assert.match(dump, /string\(\d+\)/);                          // strings appear only as lengths
 await assert.rejects(() => inspect("nope"), /not found/);
 
@@ -78,7 +81,7 @@ assert.match(full, /Thinking: Analyzing requirements from the document/);
 assert.match(full, /\*\*Tool: Bash\*\* — Convert the \.doc to text and print it/);
 assert.match(full, /```bash\nantiword student-portfolio\.doc\necho done\n```/);
 assert.match(full, /FILE-BODY: Student Achievement Portfolio/);       // tool output = the file's text
-assert.match(full, /1 image\(s\) · delivered: \/mnt\/out\/report\.docx/);
+assert.match(full, /1 image\(s\) · delivered: \/mnt\/user-data\/outputs\/تقرير-final\.docx/);
 assert.match(full, /ARTIFACT-BODY line1\nline2/);                    // unknown tools: long string inputs kept
 
 // toolChars caps bodies; 0 means one line per tool call

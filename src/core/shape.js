@@ -21,8 +21,31 @@ const ENUM_BY_KEY = {
   media_type: /^[\w.+-]+\/[\w.+-]+$/,
 };
 
+// URL / path fields: show the PATTERN (ids and file names masked), so endpoints can be seen
+// without exposing anything about the content. Only for keys that are clearly URLs or paths.
+const URLISH_KEY = /(^|_)(url|path|href|uri)$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function pathPattern(s) {
+  if (s.length > 300 || /\s/.test(s)) return null;
+  const m = /^(https:\/\/claude\.ai)?(\/[^?#]*)(\?[^#]*)?/.exec(s);
+  if (!m) return null;
+  const segs = m[2].split("/").map((seg) => {
+    if (seg === "" || /^[A-Za-z][A-Za-z_-]{0,30}$/.test(seg)) return seg;
+    if (UUID.test(seg)) return "{uuid}";
+    const ext = /^.+\.([A-Za-z0-9]{1,6})$/.exec(seg);
+    return ext ? `{name}.${ext[1]}` : "{id}";
+  });
+  const query = m[3] ? "?" + m[3].slice(1).split("&").map((kv) => kv.split("=")[0] + "={…}").join("&") : "";
+  return `${m[1] ? "https://claude.ai" : ""}${segs.join("/")}${query}`;
+}
+
 function scalar(values, key, force) {
   const strs = values.filter((v) => typeof v === "string");
+  if (strs.length === values.length && URLISH_KEY.test(key)) {
+    const pats = strs.map(pathPattern);
+    if (pats.every(Boolean)) return [...new Set(pats)].slice(0, 6).join(" | ");
+  }
   if (strs.length === values.length) {
     const pattern = ENUM_BY_KEY[key] || ENUM;
     if ((force || SHOW.has(key)) && strs.every((s) => pattern.test(s))) {

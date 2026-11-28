@@ -35,7 +35,7 @@ globalThis.fetch = async (url, init = {}) => {
     const extra = c.uuid === "w1" ? [
       { sender: "human", text: "", content: [{ type: "text", text: "what does this need?" }],
         attachments: [],
-        files: [{ file_kind: "blob", file_name: "student-portfolio.doc", file_uuid: "f1", size_bytes: 20480 },
+        files: [{ file_kind: "blob", file_name: "student-portfolio.doc", file_uuid: "f1", size_bytes: 20480, download_source: "code_exec", preview_url: "/api/6c456814-e0d8-47cc-9af8-41d5adff8003/files/a4e0c4f6-53cb-4ac4-bd86-da64d04ba59b/preview?v=3" },
                 { file_kind: "document", file_name: "brief.pdf", file_uuid: "f2", size_bytes: 3 * 1024 * 1024, document_asset: { url: "u", page_count: 7 } }] },
       { sender: "assistant", text: "", attachments: [], files: [], content: [
         { type: "thinking", thinking: "", summaries: [{ summary: "Analyzing requirements from the document" }] },
@@ -43,7 +43,7 @@ globalThis.fetch = async (url, init = {}) => {
         { type: "tool_use", name: "Bash", input: { description: "Convert the .doc to text and print it", command: "antiword student-portfolio.doc\necho done" } },
         { type: "tool_result", name: "Bash", is_error: false,
           content: [{ type: "text", text: "FILE-BODY: Student Achievement Portfolio. " + "x".repeat(300) }, { type: "image", file_uuid: "i1" }],
-          file_deliveries: [{ file_uuid: "d1", path: "/mnt/out/report.docx" }] },
+          file_deliveries: [{ file_uuid: "d1", path: "/mnt/user-data/outputs/تقرير-final.docx" }] },
         { type: "tool_use", name: "artifacts", input: { command: "create", title: "Plan", content: "ARTIFACT-BODY line1\nline2" } },
       ] },
     ] : [];
