@@ -56,7 +56,7 @@ npm run ui          # or: node src/ui/server.js --port 4777
 ```
 
 Prints a local URL like `http://127.0.0.1:4777/<random-token>/`. Open it in any browser on the same
-machine. Search titles across all accounts at once, filter by account (a dot shows whether each key
+machine. Search titles across all accounts at once (or paste a `claude.ai/chat/...` link to open that conversation directly), filter by account (a dot shows whether each key
 still works), open a chat to read it in full, copy it as markdown or download it.
 
 **Manage accounts** (button, top left): add an account, replace an expired key (re-add the same name),
@@ -75,8 +75,9 @@ non-loopback `Host` header are rejected. Adding or removing an account also requ
 | `list_web_accounts` | Configured account names |
 | `list_web_conversations` | Recent chats, one account or merged from all |
 | `search_web_conversations` | Title search across all accounts |
-| `read_web_conversation` | Full transcript as markdown; finds the owning account itself; `offset` pages long ones |
+| `read_web_conversation` | Full transcript as markdown from an id or a chat link; finds the owning account itself; `offset` pages long ones |
 | `save_web_conversation` | Write a transcript to a file |
+| `inspect_web_conversation` | Field names/types of a chat's raw payload, no message text (shareable) |
 | `debug_connection` | Per-account key check, optional raw path |
 
 One expired account never hides results from the others; the failure is listed alongside.
@@ -84,7 +85,8 @@ One expired account never hides results from the others; the failure is listed a
 ## Layout
 
 ```
-src/core/history.js      list · search · read · health · raw   (the one module adapters call)
+src/core/history.js      list · search · read · inspect · health · raw   (the one module adapters call)
+src/core/shape.js        payload shape describer used by inspect
 src/core/claude-web.js   HTTP client for claude.ai's endpoints, markdown rendering
 src/core/credentials.js  account names + key storage
 src/mcp/server.js        MCP adapter (stdio)

@@ -55,6 +55,9 @@
   .reader h2 { margin: 0 0 4px; font-size: 20px; }
   .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
   .actions { display: flex; gap: 8px; margin-bottom: 18px; }
+  .raw { background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+         font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow: auto; max-height: 50vh; direction: ltr; text-align: left; margin: 0 0 16px; }
+  .actions { flex-wrap: wrap; }
   .msg { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px;
          background: var(--assistant); max-width: 80ch; }
   .msg.human { background: var(--human); }
@@ -94,7 +97,7 @@
         <button class="small" type="button" id="manageBtn" aria-expanded="false" aria-controls="manage">Manage accounts</button>
       </div>
       <form id="f" role="search">
-        <input id="q" type="search" placeholder="Search titles in all accounts…" autocomplete="off" aria-label="Search titles">
+        <input id="q" type="search" placeholder="Search titles, or paste a chat link…" autocomplete="off" aria-label="Search titles">
         <button class="primary" type="submit">Search</button>
       </form>
       <div class="accounts" id="accounts" role="group" aria-label="Accounts"></div>
@@ -245,7 +248,19 @@ async function open(it) {
       const a = el("a", { href: URL.createObjectURL(new Blob([markdown], { type: "text/markdown" })), download: (convo.name || "conversation").replace(/[^\w؀-ۿ -]+/g, "_").slice(0, 60) + ".md" });
       a.click(); URL.revokeObjectURL(a.href);
     };
-    nodes.push(el("div", { className: "actions" }, copy, dl));
+    const raw = el("button", { type: "button", textContent: "Raw structure" });
+    const rawBox = el("pre", { className: "raw", hidden: true });
+    raw.onclick = async () => {
+      if (!rawBox.hidden) { rawBox.hidden = true; return; }
+      rawBox.hidden = false; rawBox.textContent = "Loading…";
+      try {
+        const r = await get("api/inspect", { uuid: convo.uuid, account: convo.account });
+        rawBox.textContent = JSON.stringify(r.shape, null, 2);
+      } catch (e) { rawBox.textContent = e.message; }
+    };
+    const rawCopy = el("button", { type: "button", textContent: "Copy structure" });
+    rawCopy.onclick = async () => { if (!rawBox.hidden) { await navigator.clipboard.writeText(rawBox.textContent); rawCopy.textContent = "Copied"; setTimeout(() => (rawCopy.textContent = "Copy structure"), 1500); } };
+    nodes.push(el("div", { className: "actions" }, copy, dl, raw, rawCopy), rawBox);
     for (const m of convo.messages) {
       const human = m.sender === "Human";
       nodes.push(el("div", { className: "msg " + (human ? "human" : "assistant") },
@@ -325,7 +340,15 @@ $("addForm").onsubmit = async (e) => {
   } finally { btn.disabled = false; }
 };
 
-$("f").onsubmit = (e) => { e.preventDefault(); state.q = $("q").value.trim(); run(); };
+// A pasted claude.ai chat link (or a bare conversation id) opens that conversation directly.
+const CHAT_REF = /^(?:https?:\/\/)?claude\.ai\/chat\/[\w-]+|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+$("f").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("q").value.trim();
+  if (CHAT_REF.test(text)) { open({ uuid: text, account: state.account }); return; }
+  state.q = text; run();
+};
 $("q").addEventListener("input", () => { if (!$("q").value.trim() && state.q) { state.q = ""; run(); } });
 
 (async () => {
